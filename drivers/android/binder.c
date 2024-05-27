@@ -3804,6 +3804,7 @@ static void binder_transaction(struct binder_proc *proc,
 #ifdef CONFIG_BINDER_OPT
 		binder_thread_restore_inherit_top_app(thread);
 #endif
+
 		binder_restore_priority(current, in_reply_to->saved_priority);
 		binder_free_transaction(in_reply_to);
 	} else if (!(t->flags & TF_ONE_WAY)) {
@@ -4545,6 +4546,7 @@ retry:
 			proc->default_priority.prio = current->normal_prio;
 		}
 #endif
+
 		binder_restore_priority(current, proc->default_priority);
 	}
 
