@@ -25,6 +25,9 @@
 #include <linux/sizes.h>
 #include "binder_alloc.h"
 #include "binder_trace.h"
+#ifdef CONFIG_MILLET
+#include <linux/millet.h>
+#endif
 
 struct list_lru binder_freelist;
 
@@ -400,6 +403,10 @@ static void debug_no_space_locked(struct binder_alloc *alloc)
 			   free_buffers, largest_free_size);
 }
 
+#ifdef CONFIG_MILLET
+extern struct task_struct *binder_buff_owner(struct binder_alloc *alloc);
+#endif
+
 static bool debug_low_async_space_locked(struct binder_alloc *alloc)
 {
 	/*
@@ -465,6 +472,29 @@ static struct binder_buffer *binder_alloc_new_buf_locked(
 	unsigned long next_used_page;
 	unsigned long curr_last_page;
 	size_t buffer_size;
+
+#ifdef CONFIG_MILLET
+	if (is_async &&
+		(alloc->free_async_space < WARN_AHEAD_MSGS * (size + sizeof(struct binder_buffer))
+		|| alloc->free_async_space < binder_warn_ahead_space)) {
+		struct millet_data data;
+		struct task_struct *owner;
+
+		owner = binder_buff_owner(alloc);
+		if (owner) {
+			memset(&data, 0, sizeof(struct millet_data));
+			data.pri[0] =  BINDER_BUFF_WARN;
+			data.mod.k_priv.binder.trans.dst_task = owner;
+			data.mod.k_priv.binder.trans.src_task = current;
+			millet_sendmsg(BINDER_TYPE, owner, &data);
+		}
+
+		binder_alloc_debug(BINDER_DEBUG_BUFFER_ALLOC, "%s", NAME_ARRAY[0]);
+	}
+#endif
+
+	/* Pad 0-size buffers so they get assigned unique addresses */
+	size = max(size, sizeof(void *));
 
 	if (is_async && alloc->free_async_space < size) {
 		binder_alloc_debug(BINDER_DEBUG_BUFFER_ALLOC,
@@ -569,6 +599,35 @@ static inline size_t sanitized_size(size_t data_size,
 
 	return total;
 }
+
+
+#ifdef CONFIG_XIAOMI_MIUI
+/**
+  * binder_alloc_get_free_space() - get free space available
+  * @alloc:      binder_alloc for this proc
+  *
+  * Return:      the bytes remaining in the address-space
+ */
+size_t binder_alloc_get_free_space(struct binder_alloc *alloc)
+{
+	struct binder_buffer *buffer;
+	struct rb_node *n;
+	size_t buffer_size;
+	size_t free_buffers = 0;
+	size_t total_free_size = 0;
+	spin_lock(&alloc->lock);
+	n = alloc->free_buffers.rb_node;
+	for (n = rb_first(&alloc->free_buffers); n != NULL;
+		n = rb_next(n)) {
+		buffer = rb_entry(n, struct binder_buffer, rb_node);
+		buffer_size = binder_alloc_buffer_size(alloc, buffer);
+		free_buffers++;
+		total_free_size += buffer_size;
+	}
+	spin_unlock(&alloc->lock);
+	return total_free_size;
+}
+#endif
 
 /**
  * binder_alloc_new_buf() - Allocate a new binder buffer
